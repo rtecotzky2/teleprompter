@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Teleprompter">
+<title>Intro Teleprompter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<!--
+  A phone teleprompter for on-camera intros. Paste the line, read it on
+  camera, then share the video. Files are named "... 16x9" (held sideways)
+  or "... 9x16" (held upright) from the recorded picture. Nothing leaves the
+  phone except what you share. (Source: AutoVod repo, teleprompter/index.html.)
+-->
+<style>
+/* Layout: the camera fills the screen; the line scrolls in a band at the top,
+   near the lens; controls sit in a sheet (upright) or a side panel (sideways).
+   One deliberate dark look: it's a camera, and white-on-black reads best. */
+:root {
+  --ink: #0b0d0e;
+  --sheet: rgba(17, 20, 22, 0.9);
+  --line: rgba(232, 238, 240, 0.14);
+  --text: #e8eef0;
+  --muted: #9aa7ac;
+  --cue: #f2b63c;      /* the cue light: reading marker, primary action */
+  --cue-ink: #1d1503;
+  --rec: #ff453a;      /* on air */
+  --ok: #4cd38a;
+  --band: rgba(5, 7, 8, 0.66);
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --read: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --r: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ink); color: var(--text); font: 15px/1.4 var(--ui);
+  overflow: hidden; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--cue); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* camera */
+#stage { position: fixed; inset: 0; background: #000; }
+#preview { width: 100%; height: 100%; object-fit: contain; background: #000; }
+#preview.mirror { transform: scaleX(-1); }
+
+/* the prompt band */
+#band {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 3;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) max(18px, env(safe-area-inset-right, 0px)) 10px max(18px, env(safe-area-inset-left, 0px));
+  background: var(--band); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  touch-action: manipulation;
+}
+#window { position: relative; overflow: hidden; margin: 0 auto; max-width: 1100px; }
+#window::before {      /* reading marker on the middle row */
+  content: ""; position: absolute; left: 0; top: calc(var(--lh) * 1 + var(--lh) / 2 - 7px);
+  border: 7px solid transparent; border-left: 11px solid var(--cue); z-index: 1;
+}
+#promptText {
+  font-family: var(--read); font-weight: 700; letter-spacing: 0.01em;
+  line-height: 1.25; margin: 0; padding-left: 20px; white-space: pre-wrap; overflow-wrap: anywhere;
+  will-change: transform;
+}
+#promptText.flip { scale: -1 1; }
+#paused {
+  position: absolute; right: 0; top: 0; font: 600 11px/1 var(--ui); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--cue-ink); background: var(--cue); padding: 5px 8px; border-radius: 6px;
+}
+
+/* countdown */
+#count {
+  position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; pointer-events: none;
+  font: 700 min(38vw, 38vh)/1 var(--read); color: var(--text); text-shadow: 0 4px 30px rgba(0,0,0,.6);
+}
+
+/* setup sheet (upright) / side panel (sideways) */
+#panel {
+  position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; max-height: 62%;
+  overflow-y: auto; overscroll-behavior: contain;
+  background: var(--sheet); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0;
+  padding: 14px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  display: grid; gap: 14px;
+}
+@media (orientation: landscape) {
+  #panel {
+    left: auto; top: 0; width: min(380px, 46vw); max-height: none; border-radius: 0;
+    border-top: 0; border-left: 1px solid var(--line);
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  }
+  body[data-phase="setup"] #band { right: min(380px, 46vw); }
+}
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+h1 { font: 700 17px/1.2 var(--ui); margin: 0; letter-spacing: 0.01em; }
+.shape {
+  font: 600 12px/1.2 var(--ui); padding: 5px 9px; border-radius: 999px; white-space: nowrap;
+  background: rgba(242,182,60,.16); color: var(--cue); border: 1px solid rgba(242,182,60,.35);
+}
+label.field { display: grid; gap: 6px; }
+.lab { font: 600 11px/1.2 var(--ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.lab b { color: var(--text); font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 13px; }
+textarea {
+  width: 100%; min-height: 84px; resize: vertical; border-radius: 10px; padding: 10px 12px;
+  background: rgba(0,0,0,.35); border: 1px solid var(--line); font-size: 16px; line-height: 1.35;
+}
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 8px 14px; font-weight: 600; font-size: 14px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--ink); }
+.chip {
+  border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 7px 12px;
+  font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.chip[aria-pressed="true"] { border-color: var(--text); color: var(--text); }
+.chip[aria-pressed="true"]::before { content: "✓ "; }
+input[type="range"] { width: 100%; accent-color: var(--cue); }
+.meter { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+.status { font-size: 13px; color: var(--cue); margin: 0; }
+.status.err { color: #ff8a80; }
+.btn {
+  border: 1px solid var(--line); background: rgba(255,255,255,.06); border-radius: var(--r);
+  padding: 12px 16px; font-weight: 700; font-size: 15px;
+}
+.btn.primary { background: var(--cue); color: var(--cue-ink); border-color: var(--cue); }
+.btn.rec { background: var(--rec); border-color: var(--rec); color: #fff; }
+.btn:disabled { opacity: .45; cursor: default; }
+#recordBtn { width: 100%; padding: 15px; font-size: 17px; display: flex; gap: 10px; justify-content: center; align-items: center; }
+#recordBtn::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.today { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.today div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; color: var(--muted); }
+.today div.done { color: var(--ok); border-color: rgba(76,211,138,.45); }
+.today strong { display: block; color: var(--text); font-size: 13px; }
+
+/* recording bar */
+#recbar {
+  position: fixed; z-index: 5; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to top, rgba(0,0,0,.7), rgba(0,0,0,0));
+}
+.tally { display: flex; align-items: center; gap: 8px; font: 700 15px/1 var(--ui); font-variant-numeric: tabular-nums; }
+.tally::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--rec); animation: blink 1s steps(2) infinite; }
+.tally.wait::before { background: var(--muted); animation: none; }
+@keyframes blink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .tally::before { animation: none; } }
+#recbar .row { gap: 10px; }
+#recbar .tip { font-size: 12px; color: var(--muted); width: 100%; text-align: center; order: 3; }
+
+/* review */
+#review {
+  position: fixed; inset: 0; z-index: 6; background: var(--ink); display: grid;
+  grid-template-rows: 1fr auto; gap: 12px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+#review video { width: 100%; height: 100%; min-height: 0; object-fit: contain; background: #000; border-radius: 12px; }
+#review .actions { display: grid; gap: 10px; max-width: 620px; width: 100%; margin: 0 auto; }
+#review .actions .row > * { flex: 1 1 160px; }
+#fileName { font-size: 12px; color: var(--muted); margin: 0; overflow-wrap: anywhere; text-align: center; }
+
+body[data-phase="countdown"] #panel, body[data-phase="recording"] #panel { display: none; }
+body:not([data-phase="countdown"]):not([data-phase="recording"]) #recbar { display: none; }
+body:not([data-phase="countdown"]) #count { display: none; }
+body:not([data-phase="review"]) #review { display: none; }
+</style>
+</head>
+<body data-phase="setup">
+<div id="stage"><video id="preview" playsinline muted autoplay></video></div>
+
+<div id="band" aria-label="Teleprompter">
+  <div id="window"><p id="promptText"></p><span id="paused" hidden>Paused · tap</span></div>
+</div>
+
+<div id="count" aria-live="assertive">3</div>
+
+<section id="panel" aria-label="Set up">
+  <div class="head">
+    <h1>Intro Teleprompter</h1>
+    <span class="shape" id="shapeChip">Sideways · long-form</span>
+  </div>
+
+  <label class="field" for="script">
+    <span class="lab">Your line</span>
+    <textarea id="script" rows="3" placeholder="Paste the line from AutoVod's second text, e.g. “Anthropic is intentionally hitting the brakes on their next frontier model…”"></textarea>
+  </label>
+  <div class="row">
+    <button class="chip" id="pasteBtn" type="button" aria-pressed="false">Paste</button>
+    <button class="chip" id="clearBtn" type="button" aria-pressed="false">Clear</button>
+    <span class="hint" id="readTime"></span>
+  </div>
+
+  <div class="today" aria-label="Today's clips">
+    <div id="tLong"><strong>Long-form · sideways</strong><span>not shared yet</span></div>
+    <div id="tShort"><strong>Short · upright</strong><span>not shared yet</span></div>
+  </div>
+
+  <div class="field">
+    <span class="lab">Camera</span>
+    <div class="row">
+      <div class="seg" role="group" aria-label="Camera">
+        <button type="button" id="camFront" aria-pressed="true">Front</button>
+        <button type="button" id="camRear" aria-pressed="false">Rear</button>
+      </div>
+      <button class="chip" type="button" id="mirrorBtn" aria-pressed="true">Mirror my picture</button>
+    </div>
+    <p class="hint">Mirroring only changes what you see here; the video is always recorded the right way round.</p>
+  </div>
+
+  <div class="row">
+    <button class="chip" type="button" id="capsBtn" aria-pressed="true">ALL CAPS</button>
+    <button class="chip" type="button" id="flipBtn" aria-pressed="false">Flip text (prompter glass)</button>
+  </div>
+
+  <label class="field" for="wpm">
+    <span class="lab">Speed <b id="wpmVal">160 words a minute</b></span>
+    <input type="range" id="wpm" min="100" max="260" step="5" value="160">
+  </label>
+  <label class="field" for="size">
+    <span class="lab">Text size <b id="sizeVal">44</b></span>
+    <input type="range" id="size" min="24" max="96" step="2" value="44">
+  </label>
+
+  <div class="field">
+    <span class="lab">Microphone</span>
+    <div class="meter"><i id="meter"></i></div>
+    <p class="hint" id="micHint">Say a few words: the bar should move.</p>
+  </div>
+
+  <p class="status" id="status" role="status"></p>
+  <button class="btn rec" id="recordBtn" type="button">Record</button>
+  <p class="hint">Hold the phone sideways for the long-form episode and upright for the Short. After each take, tap <b>Share to Drive</b>, pick <b>Drive</b>, then your AutoVod intros folder. Keyboard: Space records, Esc stops, Enter finishes.</p>
+</section>
+
+<div id="recbar">
+  <span class="tally wait" id="tally">Get ready</span>
+  <div class="row">
+    <button class="btn" id="stopBtn" type="button">Stop</button>
+    <button class="btn primary" id="doneBtn" type="button" hidden>Done</button>
+  </div>
+  <span class="tip">Stop throws this take away and starts over. Done keeps it. Tap the text to pause it.</span>
+</div>
+
+<section id="review" aria-label="Review your take">
+  <video id="take" playsinline controls></video>
+  <div class="actions">
+    <p id="fileName"></p>
+    <div class="row">
+      <button class="btn primary" id="shareBtn" type="button">Share to Drive</button>
+      <button class="btn" id="againBtn" type="button">Record again</button>
+    </div>
+    <p class="status" id="saveStatus" role="status"></p>
+  </div>
+</section>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEY = 'autovod-teleprompter';
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch {} };
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  const prefs = Object.assign({ script: '', wpm: 160, size: 44, caps: true, mirror: true, flip: false,
+                                facing: 'user', day: '', shared: {} }, load());
+  if (prefs.day !== today()) { prefs.day = today(); prefs.shared = {}; }
+
+  const preview = $('preview'), promptText = $('promptText'), win = $('window');
+  let phase = 'setup', stream = null, recorder = null, keep = false, recShape = '16:9';
+  let audioCtx = null, meterSrc = null, analyser = null, meterRaf = 0, heard = false;
+  let scrollStart = 0, pausedAt = 0, pausedTotal = 0, paused = false, scrollDur = 0, scrollDist = 0, raf = 0;
+  let finishTimer = 0, countTimer = 0, tickTimer = 0, wakeLock = null, takeUrl = '', takeFile = null;
+
+  const setPhase = (p) => { phase = p; document.body.dataset.phase = p; };
+  const status = (msg, err) => { const s = $('status'); s.textContent = msg || ''; s.classList.toggle('err', !!err); };
+
+  // ---------------------------------------------------------------- prompt
+  const lineHeight = () => prefs.size * 1.25;
+  function renderPrompt() {
+    const text = prefs.script.trim() || 'Paste your line below.';
+    promptText.textContent = prefs.caps ? text.toUpperCase() : text;
+    promptText.style.fontSize = prefs.size + 'px';
+    promptText.classList.toggle('flip', prefs.flip);
+    win.style.setProperty('--lh', lineHeight() + 'px');
+    win.style.height = (lineHeight() * 3) + 'px';
+    restPrompt();
+    const words = prefs.script.trim() ? prefs.script.trim().split(/\s+/).length : 0;
+    $('readTime').textContent = words ? `${words} words · about ${Math.max(1, Math.round(words / prefs.wpm * 60))} s` : '';
+    $('recordBtn').disabled = !words;
+  }
+  // First line sits on the middle row (the marker); the text scrolls up
+  // until the last line reaches it.
+  const restPrompt = () => { promptText.style.transform = `translateY(${lineHeight()}px)`; };
+
+  function beginScroll() {
+    const words = prefs.script.trim().split(/\s+/).length;
+    scrollDur = words / prefs.wpm * 60 * 1000;
+    scrollDist = Math.max(0, promptText.scrollHeight - lineHeight());
+    scrollStart = performance.now(); pausedTotal = 0; paused = false; $('paused').hidden = true;
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(step);
+  }
+  function step() {
+    if (phase !== 'recording') return;
+    const now = paused ? pausedAt : performance.now();
+    const p = Math.min(1, (now - scrollStart - pausedTotal) / scrollDur);
+    promptText.style.transform = `translateY(${lineHeight() - p * scrollDist}px)`;
+    if (p >= 1 && !finishTimer) finishTimer = setTimeout(done, 1500);
+    raf = requestAnimationFrame(step);
+  }
+  $('band').addEventListener('click', () => {
+    if (phase !== 'recording') return;
+    if (paused) { pausedTotal += performance.now() - pausedAt; paused = false; }
+    else { pausedAt = performance.now(); paused = true; clearTimeout(finishTimer); finishTimer = 0; }
+    $('paused').hidden = !paused;
+  });
+
+  // ---------------------------------------------------------------- camera + mic
+  async function startCamera() {
+    stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      status('This browser can’t use the camera here. Open the page in Safari (or Chrome) from its https:// address.', true);
+      return false;
+    }
+    status('Starting the camera…');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: prefs.facing }, width: { ideal: 1920 }, height: { ideal: 1080 },
+                 frameRate: { ideal: 30, max: 30 } },
+        // Raw voice: AutoVod cleans it up itself.
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (e) {
+      stream = null;
+      status(e && e.name === 'NotAllowedError'
+        ? 'Camera or microphone blocked. In Safari tap aA → Website Settings → allow Camera and Microphone, then reload.'
+        : `The camera didn’t start (${(e && e.name) || e}). Close other camera apps and reload.`, true);
+      return false;
+    }
+    preview.srcObject = stream;
+    preview.classList.toggle('mirror', prefs.mirror);
+    preview.play().catch(() => {});
+    status('');
+    startMeter();
+    return true;
+  }
+  function stopCamera() {
+    if (meterSrc) { try { meterSrc.disconnect(); } catch {} meterSrc = null; }
+    cancelAnimationFrame(meterRaf);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+  }
+  const alive = () => stream && stream.getTracks().length && stream.getTracks().every((t) => t.readyState === 'live');
+
+  function startMeter() {
+    heard = false;
+    if (!stream.getAudioTracks().length) { $('micHint').textContent = 'No microphone: AutoVod needs your voice.'; return; }
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      meterSrc = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
+      meterSrc.connect(analyser);
+    } catch { return; }
+    const data = new Uint8Array(analyser.fftSize);
+    const tick = () => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0; for (const v of data) { const c = (v - 128) / 128; sum += c * c; }
+      const rms = Math.sqrt(sum / data.length);
+      $('meter').style.width = Math.min(100, Math.round(rms * 260)) + '%';
+      if (rms > 0.04 && !heard) { heard = true; $('micHint').textContent = 'Microphone is working.'; }
+      meterRaf = requestAnimationFrame(tick);
+    };
+    tick();
+    if (audioCtx.state === 'suspended') $('micHint').textContent = 'Tap anywhere to wake the microphone meter.';
+  }
+  document.addEventListener('pointerdown', () => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().then(() => { if (!heard) $('micHint').textContent = 'Say a few words: the bar should move.'; }); }, { passive: true });
+
+  // Which video this would be, from the picture itself.
+  const shapeNow = () => {
+    const w = preview.videoWidth, h = preview.videoHeight;
+    if (w && h) return h > w ? '9:16' : '16:9';
+    return matchMedia('(orientation: portrait)').matches ? '9:16' : '16:9';
+  };
+  function showShape() {
+    $('shapeChip').textContent = shapeNow() === '9:16' ? 'Upright · the Short' : 'Sideways · long-form';
+  }
+  preview.addEventListener('resize', showShape);
+  preview.addEventListener('loadedmetadata', showShape);
+  window.addEventListener('resize', () => { showShape(); if (phase === 'setup') renderPrompt(); });
+
+  function showToday() {
+    for (const [id, key] of [['tLong', '16:9'], ['tShort', '9:16']]) {
+      const el = $(id), when = prefs.shared[key];
+      el.classList.toggle('done', !!when);
+      el.querySelector('span').textContent = when ? `✓ shared at ${when}` : 'not shared yet';
+    }
+  }
+
+  // ---------------------------------------------------------------- recording
+  function pickType() {
+    if (!window.MediaRecorder) return null;
+    const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4',
+                   'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    return types.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  }
+
+  async function record() {
+    if (phase !== 'setup' || !prefs.script.trim()) return;
+    if (!alive() && !(await startCamera())) return;
+    if (!window.MediaRecorder) { status('This browser can’t record video. Use Safari on the iPhone or Chrome.', true); return; }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    restPrompt();
+    setPhase('countdown');
+    $('doneBtn').hidden = true;
+    $('tally').className = 'tally wait'; $('tally').textContent = 'Get ready';
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { wakeLock = null; }
+    let n = 3; $('count').textContent = n;
+    countTimer = setInterval(() => {
+      n -= 1;
+      if (n > 0) { $('count').textContent = n; return; }
+      clearInterval(countTimer); countTimer = 0;
+      startRecorder();
+    }, 1000);
+  }
+
+  function startRecorder() {
+    const type = pickType();
+    const opts = { videoBitsPerSecond: 8000000, audioBitsPerSecond: 160000 };
+    if (type) opts.mimeType = type;
+    let rec;
+    try { rec = new MediaRecorder(stream, opts); }
+    catch { try { rec = new MediaRecorder(stream); } catch (e) { startOver(); status(`Recording didn’t start (${e.name || e}).`, true); return; } }
+    const chunks = [];
+    keep = false;
+    recShape = shapeNow();
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      if (!keep) return;
+      const mime = (rec.mimeType || type || 'video/mp4').split(';')[0];
+      showReview(new Blob(chunks, { type: mime }));
+    };
+    rec.start();
+    recorder = rec;
+    setPhase('recording');
+    $('doneBtn').hidden = false;
+    const t0 = Date.now();
+    const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); $('tally').textContent = `REC ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    $('tally').className = 'tally'; tick(); tickTimer = setInterval(tick, 500);
+    beginScroll();
+  }
+
+  function cleanupRun() {
+    clearInterval(countTimer); countTimer = 0;
+    clearInterval(tickTimer); tickTimer = 0;
+    clearTimeout(finishTimer); finishTimer = 0;
+    cancelAnimationFrame(raf);
+    paused = false; $('paused').hidden = true;
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+
+  // Stop: throw the take away and go straight back to the start.
+  function startOver() {
+    if (phase !== 'countdown' && phase !== 'recording') return;
+    cleanupRun();
+    if (recorder) {
+      recorder.ondataavailable = null; recorder.onstop = null;
+      if (recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
+      recorder = null;
+    }
+    restPrompt();
+    setPhase('setup');
+  }
+
+  // Done (or the end of the line): keep the take.
+  function done() {
+    if (phase !== 'recording' || !recorder) return;
+    cleanupRun();
+    keep = true;
+    try { recorder.stop(); } catch { startOver(); }
+    recorder = null;
+  }
+
+  // ---------------------------------------------------------------- review + share
+  function fileName(shape, ext) {
+    const d = new Date();
+    const hm = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    return `AutoVod intro ${today()} ${hm} ${shape === '9:16' ? '9x16' : '16x9'}.${ext}`;
+  }
+  function showReview(blob) {
+    const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm';
+    if (takeUrl) URL.revokeObjectURL(takeUrl);
+    takeUrl = URL.createObjectURL(blob);
+    const take = $('take');
+    const name = (shape) => {
+      takeFile = new File([blob], fileName(shape, ext), { type: blob.type });
+      $('fileName').textContent = `${takeFile.name} · ${(blob.size / 1e6).toFixed(1)} MB · ${shape === '9:16' ? 'for the Short' : 'for the long-form episode'}`;
+      take.dataset.shape = shape;
+    };
+    name(recShape);
+    // The recorded picture has the final say on which video this is for.
+    take.onloadedmetadata = () => { if (take.videoWidth && take.videoHeight) name(take.videoHeight > take.videoWidth ? '9:16' : '16:9'); };
+    take.src = takeUrl;
+    $('saveStatus').textContent = '';
+    setPhase('review');
+  }
+
+  $('shareBtn').addEventListener('click', async () => {
+    if (!takeFile) return;
+    const shape = $('take').dataset.shape || recShape;
+    const msg = $('saveStatus');
+    const mark = () => {
+      const d = new Date();
+      prefs.shared[shape] = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+      save(); showToday();
+    };
+    if (navigator.canShare && navigator.canShare({ files: [takeFile] })) {
+      try {
+        await navigator.share({ files: [takeFile] });
+        mark();
+        msg.textContent = 'Shared. If you picked Drive, choose your AutoVod intros folder there. AutoVod texts you once it has the clip.';
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') { msg.textContent = 'Not shared.'; return; }
+      }
+    }
+    // No share sheet (most computers): save the file instead.
+    const a = document.createElement('a');
+    a.href = takeUrl; a.download = takeFile.name; document.body.appendChild(a); a.click(); a.remove();
+    mark();
+    msg.textContent = 'Saved to your Downloads. Upload it to your AutoVod intros folder in Google Drive.';
+  });
+
+  $('againBtn').addEventListener('click', async () => {
+    $('take').removeAttribute('src'); $('take').load();
+    if (takeUrl) { URL.revokeObjectURL(takeUrl); takeUrl = ''; }
+    takeFile = null;
+    setPhase('setup');
+    restPrompt();
+    if (!alive()) await startCamera();
+  });
+
+  // ---------------------------------------------------------------- controls
+  const script = $('script');
+  script.value = prefs.script;
+  script.addEventListener('input', () => { prefs.script = script.value; save(); renderPrompt(); });
+  $('pasteBtn').addEventListener('click', async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t && t.trim()) { script.value = t.trim(); prefs.script = script.value; save(); renderPrompt(); return; }
+    } catch {}
+    script.focus(); status('Long-press in the box and tap Paste.');
+  });
+  $('clearBtn').addEventListener('click', () => { script.value = ''; prefs.script = ''; save(); renderPrompt(); script.focus(); });
+
+  const press = (el, on) => el.setAttribute('aria-pressed', on ? 'true' : 'false');
+  function setFacing(f) {
+    prefs.facing = f; save();
+    press($('camFront'), f === 'user'); press($('camRear'), f === 'environment');
+    startCamera();
+  }
+  $('camFront').addEventListener('click', () => { if (prefs.facing !== 'user') setFacing('user'); });
+  $('camRear').addEventListener('click', () => { if (prefs.facing !== 'environment') setFacing('environment'); });
+  $('mirrorBtn').addEventListener('click', () => { prefs.mirror = !prefs.mirror; save(); press($('mirrorBtn'), prefs.mirror); preview.classList.toggle('mirror', prefs.mirror); });
+  $('capsBtn').addEventListener('click', () => { prefs.caps = !prefs.caps; save(); press($('capsBtn'), prefs.caps); renderPrompt(); });
+  $('flipBtn').addEventListener('click', () => { prefs.flip = !prefs.flip; save(); press($('flipBtn'), prefs.flip); renderPrompt(); });
+  const wpm = $('wpm'), size = $('size');
+  wpm.value = prefs.wpm; size.value = prefs.size;
+  const showRanges = () => { $('wpmVal').textContent = `${prefs.wpm} words a minute`; $('sizeVal').textContent = prefs.size; };
+  wpm.addEventListener('input', () => { prefs.wpm = +wpm.value; save(); showRanges(); renderPrompt(); });
+  size.addEventListener('input', () => { prefs.size = +size.value; save(); showRanges(); renderPrompt(); });
+
+  $('recordBtn').addEventListener('click', record);
+  $('stopBtn').addEventListener('click', startOver);
+  $('doneBtn').addEventListener('click', done);
+  document.addEventListener('keydown', (e) => {
+    if (e.target === script) return;
+    if (e.key === ' ' && phase === 'setup') { e.preventDefault(); record(); }
+    else if (e.key === 'Escape') { e.preventDefault(); startOver(); }
+    else if (e.key === 'Enter' && phase === 'recording') { e.preventDefault(); done(); }
+  });
+
+  // Coming back from the share sheet or another app: the camera may have
+  // been switched off while the page was hidden.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      if (phase === 'countdown' || phase === 'recording') startOver();
+      return;
+    }
+    if (phase === 'setup' && !alive()) startCamera();
+  });
+
+  press($('camFront'), prefs.facing === 'user'); press($('camRear'), prefs.facing === 'environment');
+  press($('mirrorBtn'), prefs.mirror); press($('capsBtn'), prefs.caps); press($('flipBtn'), prefs.flip);
+  save(); showRanges(); showToday(); renderPrompt(); showShape();
+  startCamera();
+})();
+</script>
+</body>
+</html>
