@@ -13,9 +13,11 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <!--
   A phone teleprompter for on-camera intros. Paste the line, read it on
-  camera, then share the video. Files are named "... 16x9" (held sideways)
-  or "... 9x16" (held upright) from the recorded picture. Nothing leaves the
-  phone except what you share. (Source: AutoVod repo, teleprompter/index.html.)
+  camera, then save or share the video. Files are named "... 16x9" (held
+  sideways) or "... 9x16" (held upright) from the recorded picture. Nothing
+  leaves the device except what you save or share. An address ending in
+  #folder=<Drive folder id> adds a button that opens that Drive folder.
+  (Source: AutoVod repo, teleprompter/index.html.)
 -->
 <style>
 /* Layout: the camera fills the screen; the line scrolls in a band at the top,
@@ -157,16 +159,32 @@ input[type="range"] { width: 100%; accent-color: var(--cue); }
 #recbar .row { gap: 10px; }
 #recbar .tip { font-size: 12px; color: var(--muted); width: 100%; text-align: center; order: 3; }
 
-/* review */
+/* review: the video fills what the buttons leave. It sits absolutely inside
+   .clip so its own size (1080x1920 for an upright take) can't push the
+   buttons off the screen, which Safari otherwise does. */
 #review {
-  position: fixed; inset: 0; z-index: 6; background: var(--ink); display: grid;
-  grid-template-rows: 1fr auto; gap: 12px;
+  position: fixed; inset: 0; z-index: 6; background: var(--ink);
+  display: flex; flex-direction: column; gap: 12px; overflow-y: auto; overscroll-behavior: contain;
   padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
-#review video { width: 100%; height: 100%; min-height: 0; object-fit: contain; background: #000; border-radius: 12px; }
-#review .actions { display: grid; gap: 10px; max-width: 620px; width: 100%; margin: 0 auto; }
+#review .clip { position: relative; flex: 1 1 0; min-height: 160px; }
+#review video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; border-radius: 12px; }
+#review .actions { flex: none; display: grid; gap: 10px; max-width: 620px; width: 100%; margin: 0 auto; }
 #review .actions .row > * { flex: 1 1 160px; }
+#review .hint { text-align: center; }
+a.btn { display: block; text-align: center; text-decoration: none; color: var(--text); }
 #fileName { font-size: 12px; color: var(--muted); margin: 0; overflow-wrap: anywhere; text-align: center; }
+/* A phone held sideways: video on the left, buttons down the right. */
+@media (orientation: landscape) and (max-height: 540px) {
+  #review { flex-direction: row; }
+  #review .clip { min-height: 0; min-width: 0; }
+  /* auto margins centre it but, unlike align-content, never push the top
+     out of reach when the column is taller than the screen */
+  #review .actions { width: min(300px, 40vw); margin: auto 0; gap: 8px; }
+  #review .actions .row { gap: 8px; }
+  #review .actions .row > * { flex: 1 1 120px; }
+  #review .btn { padding: 10px 12px; font-size: 14px; }
+}
 
 body[data-phase="countdown"] #panel, body[data-phase="recording"] #panel { display: none; }
 body:not([data-phase="countdown"]):not([data-phase="recording"]) #recbar { display: none; }
@@ -200,8 +218,8 @@ body:not([data-phase="review"]) #review { display: none; }
   </div>
 
   <div class="today" aria-label="Today's clips">
-    <div id="tLong"><strong>Long-form · sideways</strong><span>not shared yet</span></div>
-    <div id="tShort"><strong>Short · upright</strong><span>not shared yet</span></div>
+    <div id="tLong"><strong>Long-form · sideways</strong><span>not saved yet</span></div>
+    <div id="tShort"><strong>Short · upright</strong><span>not saved yet</span></div>
   </div>
 
   <div class="field">
@@ -238,7 +256,7 @@ body:not([data-phase="review"]) #review { display: none; }
 
   <p class="status" id="status" role="status"></p>
   <button class="btn rec" id="recordBtn" type="button">Record</button>
-  <p class="hint">Hold the phone sideways for the long-form episode and upright for the Short. After each take, tap <b>Share to Drive</b>, pick <b>Drive</b>, then your AutoVod intros folder. Keyboard: Space records, Esc stops, Enter finishes.</p>
+  <p class="hint">Hold the phone sideways for the long-form episode and upright for the Short. After each take: on the iPhone tap <b>Save or share…</b> and pick <b>Drive</b> (or Save Video); on a computer tap <b>Save video</b>, then drag it into your Drive intros folder. Keyboard: Space records, Esc stops, Enter finishes.</p>
 </section>
 
 <div id="recbar">
@@ -251,11 +269,16 @@ body:not([data-phase="review"]) #review { display: none; }
 </div>
 
 <section id="review" aria-label="Review your take">
-  <video id="take" playsinline controls></video>
+  <div class="clip"><video id="take" playsinline controls></video></div>
   <div class="actions">
     <p id="fileName"></p>
     <div class="row">
-      <button class="btn primary" id="shareBtn" type="button">Share to Drive</button>
+      <button class="btn primary" id="shareBtn" type="button" hidden>Save or share…</button>
+      <button class="btn" id="saveBtn" type="button">Save video</button>
+    </div>
+    <p class="hint" id="saveHint"></p>
+    <div class="row">
+      <a class="btn" id="folderLink" target="_blank" rel="noopener" hidden>Open your Drive intros folder</a>
       <button class="btn" id="againBtn" type="button">Record again</button>
     </div>
     <p class="status" id="saveStatus" role="status"></p>
@@ -271,8 +294,17 @@ body:not([data-phase="review"]) #review { display: none; }
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   const prefs = Object.assign({ script: '', wpm: 160, size: 44, caps: true, mirror: true, flip: false,
-                                facing: 'user', day: '', shared: {} }, load());
+                                facing: 'user', day: '', shared: {}, folder: '' }, load());
   if (prefs.day !== today()) { prefs.day = today(); prefs.shared = {}; }
+  // The Drive folder comes from the link in AutoVod's text (#folder=<id>):
+  // the part after # never reaches the server, and it's remembered here.
+  const FOLDER_ID = /^[A-Za-z0-9_-]{10,}$/;
+  const fromLink = /(?:^#|&)folder=([^&]*)/.exec(location.hash);
+  if (fromLink && FOLDER_ID.test(fromLink[1])) prefs.folder = fromLink[1];
+  if (!FOLDER_ID.test(prefs.folder || '')) prefs.folder = '';
+  // A phone or tablet: its share sheet can save to Photos or Files or send to
+  // Drive. A computer's (Windows, macOS) can't reach Drive, so it saves instead.
+  const touch = matchMedia('(pointer: coarse)').matches;
 
   const preview = $('preview'), promptText = $('promptText'), win = $('window');
   let phase = 'setup', stream = null, recorder = null, keep = false, recShape = '16:9';
@@ -400,7 +432,7 @@ body:not([data-phase="review"]) #review { display: none; }
     for (const [id, key] of [['tLong', '16:9'], ['tShort', '9:16']]) {
       const el = $(id), when = prefs.shared[key];
       el.classList.toggle('done', !!when);
-      el.querySelector('span').textContent = when ? `✓ shared at ${when}` : 'not shared yet';
+      el.querySelector('span').textContent = when ? `✓ saved at ${when}` : 'not saved yet';
     }
   }
 
@@ -488,12 +520,32 @@ body:not([data-phase="review"]) #review { display: none; }
     recorder = null;
   }
 
-  // ---------------------------------------------------------------- review + share
+  // ---------------------------------------------------------------- review + save
   function fileName(shape, ext) {
     const d = new Date();
     const hm = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
     return `AutoVod intro ${today()} ${hm} ${shape === '9:16' ? '9x16' : '16x9'}.${ext}`;
   }
+  const canShareFile = () => {
+    try { return touch && !!navigator.canShare && navigator.canShare({ files: [takeFile] }); } catch { return false; }
+  };
+  const say = (msg, err) => { const s = $('saveStatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); };
+  const nextStep = () => prefs.folder
+    ? 'Now tap Open your Drive intros folder and drag the file into it.'
+    : 'Now upload it to your AutoVod intros folder in Google Drive.';
+
+  function showSaveOptions() {
+    const share = canShareFile();
+    $('shareBtn').hidden = !share;
+    $('saveBtn').classList.toggle('primary', !share);
+    $('saveBtn').textContent = share ? 'Download' : 'Save video';
+    $('saveHint').textContent = share
+      ? 'Save or share… opens the share sheet: pick Drive and then your AutoVod intros folder, or Save Video (Photos) or Save to Files to upload it later.'
+      : 'Save the video, then put it in your AutoVod intros folder in Google Drive.';
+    $('folderLink').hidden = !prefs.folder;
+    if (prefs.folder) $('folderLink').href = `https://drive.google.com/drive/folders/${prefs.folder}`;
+  }
+
   function showReview(blob) {
     const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm';
     if (takeUrl) URL.revokeObjectURL(takeUrl);
@@ -508,34 +560,64 @@ body:not([data-phase="review"]) #review { display: none; }
     // The recorded picture has the final say on which video this is for.
     take.onloadedmetadata = () => { if (take.videoWidth && take.videoHeight) name(take.videoHeight > take.videoWidth ? '9:16' : '16:9'); };
     take.src = takeUrl;
-    $('saveStatus').textContent = '';
+    say('');
+    showSaveOptions();
     setPhase('review');
   }
 
+  // Ticks this shape off in "Today's clips".
+  function mark() {
+    const shape = $('take').dataset.shape || recShape, d = new Date();
+    prefs.shared[shape] = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+    save(); showToday();
+  }
+
+  // Phone: the share sheet (Drive, Save Video, Save to Files).
   $('shareBtn').addEventListener('click', async () => {
     if (!takeFile) return;
-    const shape = $('take').dataset.shape || recShape;
-    const msg = $('saveStatus');
-    const mark = () => {
-      const d = new Date();
-      prefs.shared[shape] = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-      save(); showToday();
-    };
-    if (navigator.canShare && navigator.canShare({ files: [takeFile] })) {
+    try {
+      await navigator.share({ files: [takeFile] });
+      mark();
+      say('Done. If you picked Drive, check it went into your AutoVod intros folder. If you saved it to Photos or Files, upload it to that folder from the Drive app.');
+    } catch (e) {
+      if (e && e.name === 'AbortError') say('Not saved or shared yet.');
+      else say(`The share sheet didn’t open (${(e && e.name) || e}). Use Download instead.`, true);
+    }
+  });
+
+  // Computer: a Save As window where the browser has one (Chrome, Edge),
+  // else an ordinary download. On the iPhone a download lands in Files.
+  $('saveBtn').addEventListener('click', async () => {
+    if (!takeFile) return;
+    if (window.showSaveFilePicker && !touch) {
+      let handle = null;
       try {
-        await navigator.share({ files: [takeFile] });
-        mark();
-        msg.textContent = 'Shared. If you picked Drive, choose your AutoVod intros folder there. AutoVod texts you once it has the clip.';
-        return;
+        const ext = takeFile.name.split('.').pop();
+        handle = await window.showSaveFilePicker({
+          suggestedName: takeFile.name, id: 'autovod-intros', startIn: 'downloads',
+          types: [{ description: 'Video', accept: { [takeFile.type || 'video/mp4']: ['.' + ext] } }],
+        });
       } catch (e) {
-        if (e && e.name === 'AbortError') { msg.textContent = 'Not shared.'; return; }
+        if (e && e.name === 'AbortError') { say('Not saved.'); return; }
+        handle = null;  // the browser refused the picker: download instead
+      }
+      if (handle) {
+        try {
+          const w = await handle.createWritable();
+          await w.write(takeFile);
+          await w.close();
+        } catch (e) { say(`Couldn’t save it (${(e && e.name) || e}). Try again, or pick another folder.`, true); return; }
+        mark();
+        say(`Saved as “${handle.name}”. ${nextStep()}`);
+        return;
       }
     }
-    // No share sheet (most computers): save the file instead.
     const a = document.createElement('a');
     a.href = takeUrl; a.download = takeFile.name; document.body.appendChild(a); a.click(); a.remove();
     mark();
-    msg.textContent = 'Saved to your Downloads. Upload it to your AutoVod intros folder in Google Drive.';
+    say(touch
+      ? 'Downloading to Files › Downloads (tap Download if Safari asks). Then upload it to your AutoVod intros folder from the Drive app.'
+      : `Saved to your Downloads folder. ${nextStep()}`);
   });
 
   $('againBtn').addEventListener('click', async () => {
