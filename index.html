@@ -551,22 +551,30 @@ body:not([data-phase="review"]) #review { display: none; }
     const hm = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
     return `AutoVod intro ${today()} ${hm} ${shape === '9:16' ? '9x16' : '16x9'}.${ext}`;
   }
-  const canShareFile = () => {
-    try { return touch && !!navigator.canShare && navigator.canShare({ files: [takeFile] }); } catch { return false; }
-  };
+  // Phone: the share sheet whenever the browser has one (Save Video to
+  // Photos, Save to Files, Messages, AirDrop, Drive). canShare() is only a
+  // hint, so a "no" from it doesn't hide the sheet. Safari's own download
+  // (the Download button) names the site the file comes from,
+  // rtecotzky2.github.io, which read as "saving to GitHub" (2026-12-02), so
+  // it stays out of the way unless the sheet actually fails.
+  let shareFailed = false;
+  const phoneShare = () => touch && !!navigator.share;
   const say = (msg, err) => { const s = $('saveStatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); };
   const nextStep = () => prefs.folder
     ? 'Now tap Open your Drive intros folder and drag the file into it.'
     : 'Now upload it to your AutoVod intros folder in Google Drive.';
 
   function showSaveOptions() {
-    const share = canShareFile();
+    const share = phoneShare();
     $('shareBtn').hidden = !share;
+    $('saveBtn').hidden = share && !shareFailed;
     $('saveBtn').classList.toggle('primary', !share);
-    $('saveBtn').textContent = share ? 'Download' : 'Save video';
+    $('saveBtn').textContent = touch ? 'Download to Files' : 'Save video';
     $('saveHint').textContent = share
-      ? 'Save or share… opens the share sheet: pick Drive and then your AutoVod intros folder, or Save Video (Photos) or Save to Files to upload it later.'
-      : 'Save the video, then put it in your AutoVod intros folder in Google Drive.';
+      ? 'Opens the share sheet: Save Video (Photos), Save to Files, Messages, AirDrop, or Drive → your AutoVod intros folder.'
+      : touch
+        ? 'Downloads the video to Files › Downloads on this phone. Then upload it to your AutoVod intros folder from the Drive app.'
+        : 'Save the video, then put it in your AutoVod intros folder in Google Drive.';
     $('folderLink').hidden = !prefs.folder;
     if (prefs.folder) $('folderLink').href = `https://drive.google.com/drive/folders/${prefs.folder}`;
   }
@@ -585,6 +593,7 @@ body:not([data-phase="review"]) #review { display: none; }
     // The recorded picture has the final say on which video this is for.
     take.onloadedmetadata = () => { if (take.videoWidth && take.videoHeight) name(take.videoHeight > take.videoWidth ? '9:16' : '16:9'); };
     take.src = takeUrl;
+    shareFailed = false;
     say('');
     showQuiet();
     showSaveOptions();
@@ -616,7 +625,8 @@ body:not([data-phase="review"]) #review { display: none; }
     save(); showToday();
   }
 
-  // Phone: the share sheet (Drive, Save Video, Save to Files).
+  // Phone: the share sheet. Called straight from the tap (nothing awaited
+  // first), which Safari requires.
   $('shareBtn').addEventListener('click', async () => {
     if (!takeFile) return;
     try {
@@ -624,8 +634,10 @@ body:not([data-phase="review"]) #review { display: none; }
       mark();
       say('Done. If you picked Drive, check it went into your AutoVod intros folder. If you saved it to Photos or Files, upload it to that folder from the Drive app.');
     } catch (e) {
-      if (e && e.name === 'AbortError') say('Not saved or shared yet.');
-      else say(`The share sheet didn’t open (${(e && e.name) || e}). Use Download instead.`, true);
+      if (e && e.name === 'AbortError') { say('Not saved or shared yet.'); return; }
+      shareFailed = true;
+      showSaveOptions();
+      say(`The share sheet didn’t open (${(e && e.name) || e}). Try again, or tap Download to Files and upload it from the Drive app.`, true);
     }
   });
 
